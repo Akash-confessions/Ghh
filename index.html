@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<title>WarTech Arena — Prototype</title>
+<style>
+  /* ======================================================================
+     WarTech Arena — Increment 2
+     Visual direction: Mini-Militia-style — jagged grass/dirt terrain chunks
+     floating in open sky (fly around/through the gaps), rounded HUD panels.
+     Flow: portrait start screen -> lock to landscape -> gameplay.
+     Still NOT in this build: weapons, shooting, Firebase sync, match timer.
+     ====================================================================== */
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #05070a; font-family: 'Segoe UI', system-ui, sans-serif;
+    touch-action: none; user-select: none;
+  }
+  #gameCanvas { position: fixed; inset: 0; display: block; background: #8fc3dc; }
+
+  /* ---------- Portrait start screen ---------- */
+  #startScreen {
+    position: fixed; inset: 0; z-index: 300; display: flex;
+    flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+    background: radial-gradient(circle at 50% 30%, #16202b, #05070a 70%);
+    color: #e8eef5; text-align: center; padding: 30px;
+  }
+  #startScreen h1 { font-size: 26px; letter-spacing: .04em; color: #ffd23b; text-shadow: 0 0 18px rgba(255,210,59,.5); }
+  #startScreen p { font-size: 13px; color: #8b98a8; max-width: 280px; line-height: 1.5; }
+  #startBtn {
+    padding: 16px 44px; font-size: 16px; font-weight: 700; letter-spacing: .05em;
+    background: linear-gradient(180deg,#3bff9e,#1fae6e); color: #052; border: none;
+    border-radius: 40px; box-shadow: 0 6px 0 #0d5c3a, 0 8px 20px rgba(0,0,0,.4);
+  }
+  #startBtn:active { transform: translateY(4px); box-shadow: 0 2px 0 #0d5c3a; }
+
+  /* ---------- Rotate-device notice (shown until landscape is actually reached) ---------- */
+  #rotateNotice {
+    position: fixed; inset: 0; z-index: 250; display: none;
+    background: #05070a; color: #29e0ff; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center; gap: 10px;
+    font-size: 15px; padding: 20px;
+  }
+  #rotateNotice.show { display: flex; }
+  .rotate-icon { font-size: 40px; animation: spin 1.4s ease-in-out infinite; }
+  @keyframes spin { 0%,100%{ transform: rotate(0deg);} 50%{ transform: rotate(90deg);} }
+  /* NOTE: we no longer CSS-rotate the DOM into landscape. That trick breaks
+     inside constrained WebViews (like an in-app preview) that don't report
+     a real 100vh/100vw. Instead we ask for real orientation lock (best
+     effort) and otherwise just render correctly in whatever orientation
+     the container actually gives us — see updateOrientationUI() in the JS. */
+
+  /* ---------- HUD (Mini-Militia-style rounded panels) ---------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; display: none; }
+  #hud.active { display: block; }
+
+  .hud-panel {
+    background: linear-gradient(180deg,#e7edf2,#c3ccd6);
+    border: 2px solid #8b96a3; border-radius: 12px;
+    box-shadow: 0 3px 0 rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.5);
+    pointer-events: auto;
+  }
+
+  #healthWrap {
+    position: absolute; top: max(8px, env(safe-area-inset-top)); left: 10px;
+    width: 190px; padding: 8px 10px; display: flex; align-items: center; gap: 8px;
+  }
+  .bar-stack { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+  .bar-bg { width: 100%; height: 9px; background: #4a5563; border-radius: 5px; overflow: hidden; border: 1px solid #2c333c; }
+  #healthFill { height: 100%; width: 100%; background: linear-gradient(90deg,#ff2b9d,#c81fef); transition: width .15s ease; }
+  #staminaFill { height: 100%; width: 100%; background: linear-gradient(90deg,#2b8dff,#1fefef); transition: width .1s linear; }
+  .hud-icon { font-size: 15px; color: #d0295a; width: 16px; text-align: center; }
+  #pauseBtn {
+    width: 30px; height: 30px; border-radius: 50%; background: #d7dde3; border: 2px solid #8b96a3;
+    display: flex; align-items: center; justify-content: center; font-size: 12px; color: #333;
+  }
+
+  #killCounter {
+    position: absolute; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 6px; background: rgba(20,24,30,.55);
+    border-radius: 20px; padding: 3px 10px 3px 3px;
+  }
+  #killCounter img { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #ffd23b; object-fit: cover; }
+  #killCounter span { color: #fff; font-weight: 700; font-size: 13px; text-shadow: 0 1px 2px #000; }
+
+  #leaderboard {
+    position: absolute; top: max(8px, env(safe-area-inset-top)); right: 10px;
+    width: 150px; padding: 8px 10px; font-family: monospace; background: rgba(20,24,30,.6);
+    border-radius: 12px; border: 1px solid rgba(255,255,255,.15); pointer-events: auto;
+  }
+  #leaderboard h4 { font-size: 10px; letter-spacing: .08em; color: #ffd23b; margin-bottom: 6px; }
+  .lb-row { display: flex; justify-content: space-between; font-size: 11px; color: #dfe6ee; padding: 2px 0; }
+  .lb-row.me { color: #29e0ff; }
+  .lb-kd { color: #8b98a8; font-size: 10px; }
+
+  #stateLabel {
+    position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
+    font-family: monospace; font-size: 11px; color: #444d5a;
+    background: rgba(255,255,255,0.7); border-radius: 8px;
+    padding: 3px 10px; white-space: nowrap;
+  }
+
+  /* ---------- Dual joysticks: LEFT = fire/aim, RIGHT = move + fly ---------- */
+  .joy-base {
+    position: fixed; bottom: 22px; width: 108px; height: 108px;
+    border-radius: 50%; background: rgba(255,255,255,0.16); border: 2px solid rgba(255,255,255,0.4);
+    z-index: 20; touch-action: none; display: none;
+  }
+  #hud.active ~ #fireJoystick, #hud.active ~ #moveJoystick { display: block; }
+  #fireJoystick { left: 22px; border-color: rgba(255,90,70,0.55); }
+  #moveJoystick { right: 22px; }
+  .joy-stick {
+    position: absolute; top: 50%; left: 50%; width: 46px; height: 46px;
+    border-radius: 50%; transform: translate(-50%, -50%);
+  }
+  #fireStick { background: rgba(255,90,70,0.5); border: 2px solid #ff5a46; }
+  #moveStick { background: rgba(255,255,255,0.55); border: 2px solid #fff; }
+  .joy-label {
+    position: absolute; top: -20px; left: 50%; transform: translateX(-50%);
+    font-family: monospace; font-size: 10px; letter-spacing: .08em; color: #cdd7e0;
+    background: rgba(20,24,30,.5); border-radius: 6px; padding: 2px 8px; white-space: nowrap;
+  }
+
+  #hideHint {
+    position: absolute; bottom: 100px; left: 50%; transform: translateX(-50%);
+    font-family: monospace; font-size: 12px; color: #052; background: rgba(59,255,158,.85);
+    border-radius: 8px; padding: 5px 12px; opacity: 0; transition: opacity .2s ease;
+  }
+  #hideHint.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<div id="gameRoot">
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="hud">
+    <div id="healthWrap" class="hud-panel">
+      <div class="bar-stack">
+        <div class="bar-bg"><div id="healthFill"></div></div>
+        <div class="bar-bg"><div id="staminaFill"></div></div>
+      </div>
+      <div id="pauseBtn" aria-label="Pause">
+        <svg width="14" height="14" viewBox="0 0 24 24"><rect x="5" y="4" width="5" height="16" fill="#333"/><rect x="14" y="4" width="5" height="16" fill="#333"/></svg>
+      </div>
+    </div>
+
+    <div id="killCounter">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="#ffd23b" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="#ffd23b"/></svg>
+      <span id="livesText">0 / 0</span>
+    </div>
+
+    <div id="leaderboard">
+      <h4>LEADERBOARD</h4>
+      <div id="lbList"></div>
+    </div>
+
+    <div id="hideHint">Hidden in bush</div>
+    <div id="stateLabel" id="stateLabelText">grounded</div>
+  </div>
+
+  <div id="fireJoystick" class="joy-base"><div class="joy-label">FIRE</div><div id="fireStick" class="joy-stick"></div></div>
+  <div id="moveJoystick" class="joy-base"><div class="joy-label">MOVE / FLY</div><div id="moveStick" class="joy-stick"></div></div>
+</div>
+
+
+<div id="startScreen">
+  <h1>WARTECH ARENA</h1>
+  <p>Prototype build — map, movement &amp; jetpack only.<br/>The game plays in landscape.</p>
+  <button id="startBtn">TAP TO START MATCH</button>
+</div>
+
+<div id="rotateNotice">
+  <div class="rotate-icon">📱</div>
+  <div>Rotate your device to landscape<br/>to continue…</div>
+</div>
+
+<script>
+/* ==========================================================================
+   WarTech Arena — Increment 2 engine
+   ========================================================================== */
+
+// ---------------------------------------------------------------------
+// Orientation flow: portrait start screen -> lock/rotate to landscape
+// ---------------------------------------------------------------------
+const startScreen = document.getElementById('startScreen');
+const startBtn = document.getElementById('startBtn');
+const rotateNotice = document.getElementById('rotateNotice');
+const gameRoot = document.getElementById('gameRoot');
+const hud = document.getElementById('hud');
+let matchStarted = false;
+
+async function enterLandscape() {
+  // Best-effort real orientation lock (works on Android Chrome once the tab
+  // is fullscreen; silently does nothing anywhere it isn't supported, e.g.
+  // iOS Safari or an in-app WebView preview — that's fine, the game still
+  // renders correctly either way, it just won't be forced to rotate).
+  try {
+    if (document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen();
+    }
+    if (screen.orientation && screen.orientation.lock) {
+      await screen.orientation.lock('landscape');
+    }
+  } catch (e) { /* not supported here — ignored on purpose */ }
+  updateOrientationUI();
+}
+
+function updateOrientationUI() {
+  if (!matchStarted) return;
+  // Always show the game — never block on orientation. If the container is
+  // portrait we just render a taller/narrower slice of the same world;
+  // nothing about the map or HUD depends on being landscape to work.
+  rotateNotice.classList.remove('show');
+  hud.classList.add('active');
+  resize();
+}
+
+window.addEventListener('resize', updateOrientationUI);
+window.addEventListener('orientationchange', updateOrientationUI);
+
+startBtn.addEventListener('click', async () => {
+  matchStarted = true;
+  startScreen.style.display = 'none';
+  await enterLandscape();
+  lastTime = performance.now();
+  requestAnimationFrame(loop);
+});
+
+// ---------------------------------------------------------------------
+// Canvas setup
+// ---------------------------------------------------------------------
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  canvas.width = w * devicePixelRatio;
+  canvas.height = h * devicePixelRatio;
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+}
+resize();
+
+// ---------------------------------------------------------------------
+// World / map definition — floating terrain chunks over open sky, like a
+// side-view battlefield you fly around rather than a fully tiled floor.
+// ---------------------------------------------------------------------
+const WORLD = { w: 4200, h: 1800 };
+
+// Each platform is a jagged-top dirt/grass landmass. Solid AABB collision,
+// grass zigzag drawn along the top edge, rock chunks embedded near corners.
+const platforms = [
+  { x: 0,    y: 1500, w: 4200, h: 300 },                 // main ground strip (broken by gaps below visually only)
+  { x: 500,  y: 1100, w: 420,  h: 90 },
+  { x: 1100, y: 900,  w: 360,  h: 80 },
+  { x: 1700, y: 1200, w: 460,  h: 100 },
+  { x: 2300, y: 1000, w: 400,  h: 90 },
+  { x: 2900, y: 1250, w: 420,  h: 100 },
+  { x: 3500, y: 950,  w: 380,  h: 90 },
+  { x: 800,  y: 650,  w: 300,  h: 70 },
+  { x: 1900, y: 600,  w: 340,  h: 70 },
+  { x: 2900, y: 650,  w: 300,  h: 70 },
+  { x: 3600, y: 1450, w: 340,  h: 90 },
+  { x: 100,  y: 1250, w: 260,  h: 80 },
+];
+// perimeter guard walls so players can't fly off-world (invisible, thin)
+const boundaries = [
+  { x: -40, y: -400, w: 40, h: WORLD.h + 800 },
+  { x: WORLD.w, y: -400, w: 40, h: WORLD.h + 800 },
+  { x: -400, y: -40, w: WORLD.w + 800, h: 40 },
+];
+
+// Stones — small solid decorative boulders scattered on the ground strip.
+const stones = [];
+(function seedStones() {
+  const positions = [
+    [700, 1470], [1400, 1480], [2100, 1460], [2800, 1490], [3400, 1470],
+    [3900, 1480], [300, 1490], [1050, 1050], [1750, 1150], [2400, 950],
+    [3050, 1200], [3650, 900]
+  ];
+  for (const [x, y] of positions) stones.push({ x, y, r: 26 + Math.random() * 16, seed: Math.random() * 1000 });
+})();
+
+// Bushes — hideable + destructible later (hp already tracked).
+const bushes = [];
+(function seedBushes() {
+  const positions = [
+    [400, 1470], [900, 1060], [1300, 1470], [1500, 890], [1900, 1180],
+    [2100, 580], [2500, 1470], [2700, 970], [3100, 1220], [3300, 1470],
+    [3700, 920], [3950, 1470], [250, 1220], [3550, 1420]
+  ];
+  for (const [x, y] of positions) bushes.push({ x, y, r: 36, hp: 60, maxHp: 60, alive: true });
+})();
+
+// Spawn points on top of platforms.
+const spawnPoints = [
+  [700, 1440], [3900, 1440], [2100, 1440], [1300, 1050], [2900, 1000],
+  [900, 600], [3600, 880], [3600, 1400]
+];
+function randomSpawn() {
+  const [x, y] = spawnPoints[Math.floor(Math.random() * spawnPoints.length)];
+  return { x, y: y - 40 };
+}
+
+// ---------------------------------------------------------------------
+// Map dressing — trees, low walls, houses. All solid (collidable), all
+// sitting on top of the terrain chunks so the map doesn't read as bare sky.
+// ---------------------------------------------------------------------
+function makeTree(baseX, baseY) {
+  const h = 74 + Math.random() * 30, w = 16;
+  return { x: baseX, y: baseY, h, w, seed: Math.random() * 1000,
+    collider: { x: baseX - w / 2, y: baseY - h, w, h } };
+}
+function makeHouse(baseX, baseY, w, h) {
+  return { x: baseX, y: baseY, w, h,
+    collider: { x: baseX - w / 2, y: baseY - h, w, h } };
+}
+function makeWall(baseX, baseY, w, h) {
+  return { x: baseX, y: baseY, w, h,
+    collider: { x: baseX - w / 2, y: baseY - h, w, h } };
+}
+
+const trees = [
+  makeTree(150, 1500), makeTree(560, 1500), makeTree(1060, 1500), makeTree(1450, 1500),
+  makeTree(1780, 1500), makeTree(2240, 1500), makeTree(2620, 1500), makeTree(3020, 1500),
+  makeTree(3460, 1500), makeTree(3820, 1500),
+  makeTree(650, 1100), makeTree(1250, 900), makeTree(2050, 600), makeTree(3550, 950),
+];
+
+const houses = [
+  makeHouse(1050, 1500, 130, 100),   // small cabin on the ground strip
+  makeHouse(2500, 1500, 150, 110),   // bigger house
+  makeHouse(1300, 900, 110, 90),      // house on a mid platform (was y1000 — 100px off that platform's surface)
+  makeHouse(3100, 1250, 120, 95),     // was (2900,950) — floating between two platforms with no ground under it
+];
+
+const lowWalls = [
+  makeWall(300, 1500, 100, 46), makeWall(1600, 1500, 100, 46),
+  makeWall(2100, 1500, 100, 46), makeWall(3300, 1500, 100, 46),
+  makeWall(560, 1100, 90, 40), makeWall(3050, 650, 90, 40),
+];
+
+// ---------------------------------------------------------------------
+// Player
+// ---------------------------------------------------------------------
+const AVATAR_URL = "https://i.postimg.cc/W3s6W8f8/916aa82129595a1db9257f90ad2cb6e9.jpg";
+const avatarImg = new Image();
+avatarImg.crossOrigin = "anonymous";
+avatarImg.src = AVATAR_URL;
+
+const player = {
+  name: "You", x: 0, y: 0, vx: 0, vy: 0, radius: 22,
+  speed: 300, gravitySpeed: 480,
+  hp: 100, maxHp: 100, stamina: 100, maxStamina: 100,
+  alive: true, flying: false, inBush: false, kills: 0, deaths: 0,
+  aimAngle: 0, muzzleFlash: 0,
+};
+const spawn0 = randomSpawn();
+player.x = spawn0.x; player.y = spawn0.y;
+
+const STAMINA_DRAIN = 34;   // per second while flying
+const STAMINA_REGEN = 20;   // per second while grounded/not flying
+const FLY_THRUST = 620;     // upward accel while holding (px/s^2)
+const GRAVITY = 900;        // px/s^2 constant downward pull
+
+// ---------------------------------------------------------------------
+// Generic joystick helper — builds a reusable stick from base/knob elements.
+// ---------------------------------------------------------------------
+const JOY_RADIUS = 54;
+function makeJoystick(baseEl, stickEl) {
+  const vec = { x: 0, y: 0 };
+  let touchId = null;
+  function move(clientX, clientY) {
+    const rect = baseEl.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+    let dx = clientX - cx, dy = clientY - cy;
+    const dist = Math.min(Math.hypot(dx, dy), JOY_RADIUS);
+    const angle = Math.atan2(dy, dx);
+    const sx = Math.cos(angle) * dist, sy = Math.sin(angle) * dist;
+    stickEl.style.transform = `translate(${sx - 23}px, ${sy - 23}px)`;
+    vec.x = sx / JOY_RADIUS; vec.y = sy / JOY_RADIUS;
+  }
+  function end() { touchId = null; vec.x = 0; vec.y = 0; stickEl.style.transform = `translate(-50%, -50%)`; }
+  baseEl.addEventListener('pointerdown', (e) => { baseEl.setPointerCapture(e.pointerId); touchId = e.pointerId; move(e.clientX, e.clientY); });
+  baseEl.addEventListener('pointermove', (e) => { if (e.pointerId === touchId) move(e.clientX, e.clientY); });
+  window.addEventListener('pointerup', (e) => { if (e.pointerId === touchId) end(); });
+  window.addEventListener('pointercancel', (e) => { if (e.pointerId === touchId) end(); });
+  return vec;
+}
+
+// RIGHT joystick = movement. Push up = fly (thrust), left/right = move.
+// Releasing "up" stops flying immediately — gravity takes over right away.
+const moveVec = makeJoystick(document.getElementById('moveJoystick'), document.getElementById('moveStick'));
+
+// LEFT joystick = fire/aim. Whatever direction it's pushed, the player aims
+// and fires that way (push right = fire right, push up = fire up, etc).
+const fireVec = makeJoystick(document.getElementById('fireJoystick'), document.getElementById('fireStick'));
+
+const keys = { up: false, down: false, left: false, right: false };
+window.addEventListener('keydown', (e) => setKey(e.key, true));
+window.addEventListener('keyup', (e) => setKey(e.key, false));
+function setKey(key, val) {
+  if (key === 'w' || key === 'ArrowUp') keys.up = val;
+  if (key === 's' || key === 'ArrowDown') keys.down = val;
+  if (key === 'a' || key === 'ArrowLeft') keys.left = val;
+  if (key === 'd' || key === 'ArrowRight') keys.right = val;
+}
+
+// ---------------------------------------------------------------------
+// Firing — visual + bush-damage only for now (no weapon inventory/ammo
+// yet, that's the next increment). Holding the fire joystick past the
+// deadzone shoots a stream of tracers in the direction it's pushed.
+// ---------------------------------------------------------------------
+const bullets = []; // {x,y,vx,vy,life}
+const FIRE_DEADZONE = 0.25;
+const FIRE_RATE = 0.09;   // seconds between shots
+const BULLET_SPEED = 900;
+const BULLET_LIFE = 0.6;
+const BULLET_DAMAGE = 12;
+let fireCooldown = 0;
+
+// ---------------------------------------------------------------------
+// Collision helpers
+// ---------------------------------------------------------------------
+function resolveCircleRect(px, py, r, rect) {
+  const closestX = Math.max(rect.x, Math.min(px, rect.x + rect.w));
+  const closestY = Math.max(rect.y, Math.min(py, rect.y + rect.h));
+  const dx = px - closestX, dy = py - closestY;
+  const dist = Math.hypot(dx, dy);
+  if (dist < r && dist > 0.0001) {
+    const overlap = r - dist;
+    return { x: (dx / dist) * overlap, y: (dy / dist) * overlap };
+  }
+  if (dist === 0) return { x: 0, y: -r };
+  return null;
+}
+function resolveCircleCircle(px, py, r, ox, oy, or_) {
+  const dx = px - ox, dy = py - oy;
+  const dist = Math.hypot(dx, dy);
+  const minDist = r + or_;
+  if (dist < minDist && dist > 0.0001) {
+    const overlap = minDist - dist;
+    return { x: (dx / dist) * overlap, y: (dy / dist) * overlap };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------
+// Game loop
+// ---------------------------------------------------------------------
+let lastTime = performance.now();
+const stateLabelEl = document.getElementById('stateLabelText');
+const hideHintEl = document.getElementById('hideHint');
+
+function update(dt) {
+  let ix = moveVec.x, iy = moveVec.y;
+  if (keys.left) ix -= 1;
+  if (keys.right) ix += 1;
+  if (keys.up) iy -= 1;
+  if (keys.down) iy += 1;
+  const mag = Math.hypot(ix, iy);
+  if (mag > 1) { ix /= mag; iy /= mag; }
+
+  player.vx = ix * player.speed;
+
+  // Vertical physics: gravity always pulls down. Pushing the move stick UP
+  // triggers the jetpack; letting go of "up" stops it instantly — no float,
+  // gravity takes over right away, exactly like the original jetpack spec.
+  const pushingUp = iy < -0.2;
+  player.flying = pushingUp && player.stamina > 0;
+  if (player.flying) {
+    player.vy -= FLY_THRUST * dt;
+    player.stamina = Math.max(0, player.stamina - STAMINA_DRAIN * dt);
+  } else {
+    player.stamina = Math.min(player.maxStamina, player.stamina + STAMINA_REGEN * dt);
+  }
+  player.vy += GRAVITY * dt;
+  player.vy = Math.max(-620, Math.min(620, player.vy));
+
+  let nextX = player.x + player.vx * dt;
+  let nextY = player.y + player.vy * dt;
+
+  let grounded = false;
+  for (const p of [...platforms, ...boundaries]) {
+    const push = resolveCircleRect(nextX, nextY, player.radius, p);
+    if (push) {
+      nextX += push.x; nextY += push.y;
+      if (push.y < 0) { grounded = true; player.vy = Math.min(player.vy, 0); }
+      else if (push.y > 0) player.vy = Math.max(player.vy, 0);
+    }
+  }
+  for (const s of stones) {
+    const push = resolveCircleCircle(nextX, nextY, player.radius, s.x, s.y, s.r * 0.75);
+    if (push) { nextX += push.x; nextY += push.y; }
+  }
+  for (const props of [trees, houses, lowWalls]) {
+    for (const obj of props) {
+      const push = resolveCircleRect(nextX, nextY, player.radius, obj.collider);
+      if (push) { nextX += push.x; nextY += push.y; }
+    }
+  }
+
+  player.x = Math.max(0, Math.min(WORLD.w, nextX));
+  player.y = Math.max(-600, Math.min(WORLD.h + 400, nextY));
+
+  player.inBush = false;
+  for (const b of bushes) {
+    if (!b.alive) continue;
+    if (Math.hypot(player.x - b.x, player.y - b.y) < b.r * 0.85) { player.inBush = true; break; }
+  }
+  hideHintEl.classList.toggle('show', player.inBush);
+
+  stateLabelEl.textContent = player.flying ? 'flying' : (grounded ? (player.inBush ? 'hidden in bush' : 'grounded') : 'falling');
+
+  // --- Aim + fire: LEFT joystick direction sets aim angle and fires while held ---
+  const fireMag = Math.hypot(fireVec.x, fireVec.y);
+  if (fireMag > FIRE_DEADZONE) {
+    player.aimAngle = Math.atan2(fireVec.y, fireVec.x);
+    fireCooldown -= dt;
+    if (fireCooldown <= 0) {
+      fireCooldown = FIRE_RATE;
+      const muzzleX = player.x + Math.cos(player.aimAngle) * player.radius;
+      const muzzleY = player.y + Math.sin(player.aimAngle) * player.radius;
+      bullets.push({
+        x: muzzleX, y: muzzleY,
+        vx: Math.cos(player.aimAngle) * BULLET_SPEED,
+        vy: Math.sin(player.aimAngle) * BULLET_SPEED,
+        life: BULLET_LIFE,
+      });
+      player.muzzleFlash = 0.06;
+    }
+  }
+  if (player.muzzleFlash > 0) player.muzzleFlash -= dt;
+
+  // --- Update bullets: travel, expire, collide with terrain/bushes ---
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+    let hit = false;
+    if (b.life <= 0) hit = true;
+    if (!hit) for (const p of platforms) { if (b.x > p.x && b.x < p.x + p.w && b.y > p.y && b.y < p.y + p.h) { hit = true; break; } }
+    if (!hit) for (const s of stones) { if (Math.hypot(b.x - s.x, b.y - s.y) < s.r * 0.75) { hit = true; break; } }
+    if (!hit) {
+      outer:
+      for (const props of [trees, houses, lowWalls]) {
+        for (const obj of props) {
+          const c = obj.collider;
+          if (b.x > c.x && b.x < c.x + c.w && b.y > c.y && b.y < c.y + c.h) { hit = true; break outer; }
+        }
+      }
+    }
+    if (!hit) for (const bu of bushes) {
+      if (!bu.alive) continue;
+      if (Math.hypot(b.x - bu.x, b.y - bu.y) < bu.r * 0.7) {
+        bu.hp -= BULLET_DAMAGE;
+        if (bu.hp <= 0) { bu.alive = false; scheduleBushRespawn(bu); }
+        hit = true; break;
+      }
+    }
+    if (hit) bullets.splice(i, 1);
+  }
+}
+
+function scheduleBushRespawn(bush) {
+  const delay = 20000 + Math.random() * 10000; // 20–30s, matches the weapon-respawn spec
+  setTimeout(() => { bush.alive = true; bush.hp = bush.maxHp; }, delay);
+}
+
+// ---------------------------------------------------------------------
+// Rendering — sky + parallax mountains + jagged terrain chunks
+// ---------------------------------------------------------------------
+// Static-ish backdrop (barely parallaxes) — light sky, two hazy rounded
+// hills, and a jagged green horizon line, matching the reference bg art.
+function drawSky(camX, camY, vw, vh) {
+  const grad = ctx.createLinearGradient(0, 0, 0, vh);
+  grad.addColorStop(0, '#cfe2e0');
+  grad.addColorStop(1, '#c3dbd6');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, vw, vh);
+
+  const horizonY = vh * 0.62;
+  const parX = camX * 0.05; // very slow parallax, background reads as "distant"
+
+  // hazy rounded hills behind the horizon
+  ctx.fillStyle = 'rgba(150,168,172,0.55)';
+  drawHill(120 - parX, horizonY, 170, 130);
+  drawHill(vw * 0.55 - parX, horizonY + 30, 110, 90);
+  drawHill(vw - 60 - parX, horizonY - 20, 150, 140);
+
+  // jagged green horizon (distant treeline), two-tone for depth
+  drawJaggedHorizon(parX * 1.4, horizonY, vw, '#8fae74', 34, 210);
+  drawJaggedHorizon(parX * 1.8, horizonY + 14, vw, '#7fa066', 44, 260);
+
+  // solid grass foreground fill under the jagged line down to gameplay layer
+  ctx.fillStyle = '#7fa066';
+  ctx.fillRect(0, horizonY + 30, vw, vh - horizonY - 30);
+}
+function drawHill(cx, baseY, w, h) {
+  ctx.beginPath();
+  ctx.ellipse(cx, baseY, w, h, 0, Math.PI, 0);
+  ctx.fill();
+}
+function drawJaggedHorizon(offset, baseY, vw, color, amp, period) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(-40, baseY + amp);
+  for (let x = -period; x <= vw + period; x += period / 6) {
+    const px = x - (offset % period);
+    const spike = ((Math.sin(px * 0.09) + Math.sin(px * 0.23 + 1.7)) * 0.5) * amp * 0.5;
+    ctx.lineTo(px, baseY - amp * 0.35 - spike);
+  }
+  ctx.lineTo(vw + 40, baseY + amp);
+  ctx.closePath();
+  ctx.fill();
+}
+
+// Deterministic pseudo-random per platform, so the jagged edge is stable
+// frame to frame instead of re-randomizing every draw.
+function seededRand(seed) {
+  let s = seed;
+  return () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
+}
+
+// Irregular rocky/mossy terrain chunk: uneven grass crown (varied tooth
+// heights, not a flat zigzag) over a dirt+rock body, matching the reference.
+function drawPlatform(p, camX, camY) {
+  const x = p.x - camX, y = p.y - camY;
+  const teeth = Math.max(5, Math.round(p.w / 26));
+  const toothW = p.w / teeth;
+  const rnd = seededRand(Math.round(p.x * 7 + p.y * 13));
+  const heights = [];
+  for (let i = 0; i <= teeth; i++) heights.push(4 + rnd() * 22);
+
+  ctx.save();
+  // rock/dirt body
+  const dirtGrad = ctx.createLinearGradient(x, y, x, y + p.h);
+  dirtGrad.addColorStop(0, '#8a7256');
+  dirtGrad.addColorStop(0.15, '#6e5439');
+  dirtGrad.addColorStop(1, '#40301f');
+  ctx.fillStyle = dirtGrad;
+  ctx.beginPath();
+  ctx.moveTo(x, y + heights[0]);
+  for (let i = 0; i <= teeth; i++) ctx.lineTo(x + i * toothW, y + heights[i]);
+  ctx.lineTo(x + p.w, y + p.h);
+  ctx.lineTo(x, y + p.h);
+  ctx.closePath();
+  ctx.fill();
+
+  // embedded rock chunks in the dirt body
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  for (let i = 0; i < p.w / 55; i++) {
+    const rx = x + 18 + (i * 61 + rnd() * 20) % Math.max(20, p.w - 36);
+    const ry = y + 34 + ((i * 41 + rnd() * 20) % Math.max(10, p.h - 44));
+    ctx.beginPath(); ctx.arc(rx, ry, 3 + rnd() * 3, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  for (let i = 0; i < p.w / 70; i++) {
+    const rx = x + 30 + (i * 77 + rnd() * 30) % Math.max(20, p.w - 60);
+    const ry = y + 50 + ((i * 53 + rnd() * 30) % Math.max(10, p.h - 60));
+    ctx.beginPath(); ctx.arc(rx, ry, 4 + rnd() * 4, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // mossy grass crown following the same irregular top edge
+  ctx.fillStyle = '#5a9448';
+  ctx.beginPath();
+  ctx.moveTo(x, y + heights[0]);
+  for (let i = 0; i <= teeth; i++) ctx.lineTo(x + i * toothW, y + heights[i]);
+  for (let i = teeth; i >= 0; i--) ctx.lineTo(x + i * toothW, y + heights[i] + 10 + rnd() * 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#33632c';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x, y + heights[0]);
+  for (let i = 0; i <= teeth; i++) ctx.lineTo(x + i * toothW, y + heights[i]);
+  ctx.stroke();
+
+  // little grass-blade tufts poking up off the crown
+  ctx.strokeStyle = '#3f7536';
+  ctx.lineWidth = 2;
+  for (let i = 1; i < teeth; i += 2) {
+    const tx = x + i * toothW, ty = y + heights[i];
+    ctx.beginPath(); ctx.moveTo(tx - 3, ty); ctx.lineTo(tx - 5, ty - 9); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(tx + 3, ty); ctx.lineTo(tx + 6, ty - 7); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Simple bookend base structures so the map reads like a real level, not
+// just floating rock — a stone bunker on one end, a crate tower on the other.
+function drawStoneBunker(x, y, camX, camY) {
+  const px = x - camX, py = y - camY;
+  ctx.save();
+  ctx.fillStyle = '#9aa0a8';
+  ctx.fillRect(px - 40, py - 70, 80, 70);
+  ctx.fillStyle = '#7b828c';
+  ctx.fillRect(px - 44, py - 78, 88, 12);
+  ctx.fillStyle = '#4a5058';
+  for (let i = -1; i <= 1; i++) ctx.fillRect(px + i * 20 - 6, py - 46, 12, 10);
+  ctx.restore();
+}
+function drawCrateTower(x, y, camX, camY) {
+  const px = x - camX, py = y - camY;
+  ctx.save();
+  ctx.fillStyle = '#8a6a3f';
+  ctx.fillRect(px - 44, py - 55, 88, 55);
+  ctx.strokeStyle = '#5a4426'; ctx.lineWidth = 3;
+  ctx.strokeRect(px - 44, py - 55, 88, 55);
+  ctx.fillStyle = '#3a2c18';
+  for (let i = -1; i <= 1; i++) ctx.fillRect(px + i * 22 - 7, py - 32, 14, 12);
+  ctx.restore();
+}
+
+function drawStone(s, camX, camY) {
+  const x = s.x - camX, y = s.y - camY;
+  ctx.save();
+  ctx.translate(x, y);
+  const grad = ctx.createRadialGradient(-s.r * 0.3, -s.r * 0.3, s.r * 0.2, 0, 0, s.r);
+  grad.addColorStop(0, '#8b93a0'); grad.addColorStop(1, '#565f6b');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  const pts = 8;
+  for (let i = 0; i <= pts; i++) {
+    const a = (i / pts) * Math.PI * 2;
+    const rr = s.r * (0.85 + 0.15 * Math.sin(a * 3 + s.seed));
+    const px = Math.cos(a) * rr, py = Math.sin(a) * rr * 0.8;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#3a4048'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.restore();
+}
+
+function drawBush(b, camX, camY) {
+  if (!b.alive) return;
+  const x = b.x - camX, y = b.y - camY;
+  ctx.save();
+  ctx.translate(x, y);
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    const ox = Math.cos(a) * b.r * 0.4, oy = Math.sin(a) * b.r * 0.35 - b.r * 0.3;
+    ctx.beginPath();
+    ctx.fillStyle = i % 2 === 0 ? '#2f6035' : '#397a3f';
+    ctx.arc(ox, oy, b.r * 0.5, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.beginPath(); ctx.fillStyle = '#43923f';
+  ctx.arc(0, -b.r * 0.3, b.r * 0.55, 0, Math.PI * 2); ctx.fill();
+  if (b.hp < b.maxHp) {
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(-18, -b.r - 12, 36, 5);
+    ctx.fillStyle = '#3bff9e'; ctx.fillRect(-18, -b.r - 12, 36 * (b.hp / b.maxHp), 5);
+  }
+  ctx.restore();
+}
+
+function drawTree(t, camX, camY) {
+  const x = t.x - camX, y = t.y - camY;
+  ctx.save();
+  ctx.fillStyle = '#5b3d22';
+  ctx.fillRect(x - 4, y - t.h * 0.35, 8, t.h * 0.35);
+  ctx.fillStyle = '#2f6b32';
+  for (let i = 0; i < 3; i++) {
+    const cy = y - t.h * 0.35 - i * (t.h * 0.28);
+    const cw = t.w * 2.4 - i * 8;
+    ctx.beginPath();
+    ctx.moveTo(x, cy - t.h * 0.32);
+    ctx.lineTo(x - cw / 2, cy);
+    ctx.lineTo(x + cw / 2, cy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawHouse(h, camX, camY) {
+  const x = h.x - camX, y = h.y - camY;
+  ctx.save();
+  ctx.fillStyle = '#c9a876';
+  ctx.fillRect(x - h.w / 2, y - h.h, h.w, h.h);
+  ctx.strokeStyle = '#8a6c46'; ctx.lineWidth = 2;
+  ctx.strokeRect(x - h.w / 2, y - h.h, h.w, h.h);
+  ctx.fillStyle = '#8a3a2e';
+  ctx.beginPath();
+  ctx.moveTo(x - h.w / 2 - 10, y - h.h);
+  ctx.lineTo(x, y - h.h - h.h * 0.42);
+  ctx.lineTo(x + h.w / 2 + 10, y - h.h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#5a3a20';
+  ctx.fillRect(x - 12, y - h.h * 0.42, 24, h.h * 0.42);
+  ctx.fillStyle = '#a9d4e6';
+  ctx.fillRect(x - h.w / 2 + 14, y - h.h * 0.68, 22, 20);
+  ctx.fillRect(x + h.w / 2 - 36, y - h.h * 0.68, 22, 20);
+  ctx.restore();
+}
+
+function drawLowWall(w, camX, camY) {
+  const x = w.x - camX, y = w.y - camY;
+  ctx.save();
+  const grad = ctx.createLinearGradient(x, y - w.h, x, y);
+  grad.addColorStop(0, '#9aa2ac'); grad.addColorStop(1, '#6d7580');
+  ctx.fillStyle = grad;
+  ctx.fillRect(x - w.w / 2, y - w.h, w.w, w.h);
+  ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1;
+  for (let sx = -w.w / 2 + 16; sx < w.w / 2; sx += 16) { ctx.beginPath(); ctx.moveTo(x + sx, y - w.h); ctx.lineTo(x + sx, y); ctx.stroke(); }
+  ctx.strokeRect(x - w.w / 2, y - w.h, w.w, w.h);
+  ctx.restore();
+}
+
+function drawBullets(camX, camY) {
+  ctx.save();
+  ctx.strokeStyle = '#ffd23b';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  for (const b of bullets) {
+    const x = b.x - camX, y = b.y - camY;
+    const bx = x - b.vx * 0.012, by = y - b.vy * 0.012;
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(x, y); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPlayer(camX, camY) {
+  const x = player.x - camX, y = player.y - camY;
+  ctx.save();
+  ctx.globalAlpha = player.inBush ? 0.45 : 1;
+
+  if (player.flying) {
+    ctx.save();
+    ctx.translate(x - 8, y + player.radius);
+    ctx.fillStyle = 'rgba(255,150,40,0.85)';
+    ctx.beginPath();
+    ctx.moveTo(-6, 0); ctx.lineTo(6, 0); ctx.lineTo(0, 16 + Math.random() * 8); ctx.closePath(); ctx.fill();
+    ctx.translate(16, 0);
+    ctx.beginPath();
+    ctx.moveTo(-6, 0); ctx.lineTo(6, 0); ctx.lineTo(0, 16 + Math.random() * 8); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  // aim indicator — short barrel line pointing wherever the fire stick aims
+  ctx.save();
+  ctx.strokeStyle = '#2a2f36'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + Math.cos(player.aimAngle) * (player.radius + 16), y + Math.sin(player.aimAngle) * (player.radius + 16));
+  ctx.stroke();
+  ctx.restore();
+  if (player.muzzleFlash > 0) {
+    ctx.save();
+    ctx.fillStyle = '#ffe27a';
+    const fx = x + Math.cos(player.aimAngle) * (player.radius + 20), fy = y + Math.sin(player.aimAngle) * (player.radius + 20);
+    ctx.beginPath(); ctx.arc(fx, fy, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.beginPath(); ctx.arc(x, y, player.radius, 0, Math.PI * 2); ctx.closePath(); ctx.clip();
+  if (avatarImg.complete && avatarImg.naturalWidth > 0) {
+    ctx.drawImage(avatarImg, x - player.radius, y - player.radius, player.radius * 2, player.radius * 2);
+  } else { ctx.fillStyle = '#29e0ff'; ctx.fillRect(x - player.radius, y - player.radius, player.radius * 2, player.radius * 2); }
+  ctx.restore();
+
+  ctx.strokeStyle = player.flying ? '#ffd23b' : '#29e0ff';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(x, y, player.radius, 0, Math.PI * 2); ctx.stroke();
+
+  ctx.font = '12px monospace'; ctx.textAlign = 'center';
+  ctx.fillStyle = '#000000aa';
+  const tw = ctx.measureText(player.name).width;
+  ctx.fillRect(x - tw / 2 - 6, y - player.radius - 22, tw + 12, 16);
+  ctx.fillStyle = '#e8eef5';
+  ctx.fillText(player.name, x, y - player.radius - 10);
+
+  const barW = 44;
+  ctx.fillStyle = '#1a1f27'; ctx.fillRect(x - barW / 2, y - player.radius - 32, barW, 5);
+  ctx.fillStyle = player.hp > 50 ? '#3bff9e' : player.hp > 20 ? '#ffd23b' : '#ff2b4e';
+  ctx.fillRect(x - barW / 2, y - player.radius - 32, barW * (player.hp / player.maxHp), 5);
+  ctx.restore();
+}
+
+function render() {
+  const vw = window.innerWidth, vh = window.innerHeight;
+
+  let camX = player.x - vw / 2;
+  let camY = player.y - vh / 2;
+  camX = Math.max(-300, Math.min(WORLD.w - vw + 300, camX));
+  camY = Math.max(-500, Math.min(WORLD.h - vh + 500, camY));
+
+  drawSky(camX, camY, vw, vh);
+  for (const p of platforms) drawPlatform(p, camX, camY);
+  drawStoneBunker(120, 1500, camX, camY);
+  drawCrateTower(WORLD.w - 120, 1500, camX, camY);
+
+  const drawables = [];
+  for (const s of stones) drawables.push({ y: s.y, draw: () => drawStone(s, camX, camY) });
+  for (const b of bushes) if (b.alive) drawables.push({ y: b.y, draw: () => drawBush(b, camX, camY) });
+  for (const t of trees) drawables.push({ y: t.y, draw: () => drawTree(t, camX, camY) });
+  for (const h of houses) drawables.push({ y: h.y, draw: () => drawHouse(h, camX, camY) });
+  for (const w of lowWalls) drawables.push({ y: w.y, draw: () => drawLowWall(w, camX, camY) });
+  drawables.push({ y: player.y, draw: () => drawPlayer(camX, camY) });
+  drawables.sort((a, b) => a.y - b.y);
+  for (const d of drawables) d.draw();
+  drawBullets(camX, camY);
+
+  document.getElementById('healthFill').style.width = (player.hp / player.maxHp * 100) + '%';
+  document.getElementById('staminaFill').style.width = (player.stamina / player.maxStamina * 100) + '%';
+  renderLeaderboard();
+}
+
+function renderLeaderboard() {
+  const list = document.getElementById('lbList');
+  list.innerHTML = `<div class="lb-row me"><span>${player.name}</span><span class="lb-kd">${player.kills}/${player.deaths}</span></div>`;
+  document.getElementById('livesText').textContent = `${player.kills} / ${player.deaths}`;
+}
+
+// ---------------------------------------------------------------------
+// Respawn
+// ---------------------------------------------------------------------
+function takeDamage(amount) {
+  if (!player.alive) return;
+  player.hp = Math.max(0, player.hp - amount);
+  if (player.hp === 0) killPlayer();
+}
+function killPlayer() { player.alive = false; player.deaths++; setTimeout(respawnPlayer, 5000); }
+function respawnPlayer() {
+  const s = randomSpawn();
+  player.x = s.x; player.y = s.y; player.vy = 0;
+  player.hp = player.maxHp; player.stamina = player.maxStamina; player.alive = true;
+}
+window.takeDamage = takeDamage;
+
+// ---------------------------------------------------------------------
+// Main loop (only starts once the player taps "Start Match")
+// ---------------------------------------------------------------------
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  if (player.alive) update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+
+/* ==========================================================================
+   WIRE-UP NOTES for next increment (weapons + Firebase multiplayer sync)
+   - Platforms/bushes/stones use world coordinates already, so hooking up
+     bullet-vs-rect / bullet-vs-circle collision reuses resolveCircleRect /
+     resolveCircleCircle as-is.
+   - bushes[i].hp is already tracked for when weapons can shoot them down.
+   - takeDamage()/killPlayer()/respawnPlayer() are the exact shape the
+     combat + Firebase sync layer needs to call into.
+   - Multiple players: swap the single `player` object for a Map<uid,state>,
+     matching the games/{roomId}/positions/{uid} RTDB pattern already used
+     in js/game.js elsewhere in this project.
+   ========================================================================== */
+</script>
+</body>
+</html>
